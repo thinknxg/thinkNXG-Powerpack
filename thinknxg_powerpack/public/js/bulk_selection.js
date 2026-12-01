@@ -142,6 +142,53 @@ const BULK_SELECTION_CONFIG = {
         price_list_field: null,
         price_label: null
     },
+    // thinkNXG Construction BOQ child tables. Simplified dialog (no stock/pricing columns);
+    // rate and uom come from the Item via item_defaults.
+    'Estimate': {
+        setting_field: 'enable_estimate_components_bulk_selection',
+        table_field: 'components',
+        // Every component belongs to a work section (work_title is mandatory)
+        prepare: pick_estimate_work_title,
+        any_item: true,  // services and non-stock items are valid components
+        item_defaults: { uom: ['stock_uom'], rate: ['valuation_rate', 'standard_rate'] },
+        requires_warehouse: false,
+        has_taxes: false,
+        has_price: false,
+        show_profit: false,
+        show_cost: false,
+        is_stock_doctype: true,
+        is_rental_doctype: true,
+        is_purchase_doctype: false,
+        customer_field: null,
+        supplier_field: null,
+        warehouse_field: null,
+        item_warehouse_field: null,
+        price_list_field: null,
+        price_label: null
+    },
+    'BOQ': {
+        setting_field: 'enable_boq_items_bulk_selection',
+        table_field: 'boq_items',
+        qty_field: 'quantity',
+        any_item: true,  // BOQ lines include services and non-stock items
+        item_defaults: { uom: ['stock_uom'], rate: ['valuation_rate', 'standard_rate'] },
+        // BOQ's own row handlers compute amount / selling_amount from these
+        after_row_triggers: ['quantity'],
+        requires_warehouse: false,
+        has_taxes: false,
+        has_price: false,
+        show_profit: false,
+        show_cost: false,
+        is_stock_doctype: true,
+        is_rental_doctype: true,
+        is_purchase_doctype: false,
+        customer_field: null,
+        supplier_field: null,
+        warehouse_field: null,
+        item_warehouse_field: null,
+        price_list_field: null,
+        price_label: null
+    },
     'Hire Delivery Order': {
         setting_field: 'enable_hire_delivery_items_bulk_selection',
         table_field: 'items',
@@ -194,6 +241,29 @@ function warehouse_required(frm) {
     const config = BULK_SELECTION_CONFIG[frm.doctype];
     if (!config.requires_warehouse) return false;
     return config.warehouse_required_when ? !!frm.doc[config.warehouse_required_when] : true;
+}
+
+// Quantity fieldname on the child table ('qty' unless the config says otherwise)
+function get_qty_field(frm) {
+    return BULK_SELECTION_CONFIG[frm.doctype].qty_field || 'qty';
+}
+
+// Estimate components must name a work section. Use the only one, or ask which.
+function pick_estimate_work_title(frm) {
+    const titles = [...new Set((frm.doc.works || []).map(w => w.work_title).filter(Boolean))];
+    if (!titles.length) {
+        frappe.msgprint(__('Add a work title in the Works table first, then add components.'));
+        return Promise.reject('cancelled');
+    }
+    if (titles.length === 1) return Promise.resolve({ work_title: titles[0] });
+    return new Promise(resolve => {
+        frappe.prompt(
+            [{ fieldname: 'work_title', fieldtype: 'Select', label: __('Work Title'), options: titles.join('\n'), default: titles[titles.length - 1], reqd: 1 }],
+            values => resolve({ work_title: values.work_title }),
+            __('Add components to which work?'),
+            __('Add')
+        );
+    });
 }
 
 // Child table the dialog reads from and writes to ('items' unless the config says otherwise)
@@ -513,7 +583,7 @@ function show_bulk_item_selector(frm) {
             method: 'frappe.client.get_list',
             args: {
                 doctype: 'Item',
-                filters: { disabled: 0, is_stock_item: 1 },
+                filters: config.any_item ? { disabled: 0 } : { disabled: 0, is_stock_item: 1 },
                 fields: ['name', 'item_name', 'stock_uom'],
                 limit_page_length: 0
             },
@@ -732,8 +802,9 @@ function show_item_dialog(frm, item_data, can_see_cost, warehouse) {
     };
 
     get_table_rows(frm).forEach(row => {
-        if (row.item_code && row.qty > 0) {
-            state.quantities[row.item_code] = (state.quantities[row.item_code] || 0) + row.qty;
+        const row_qty = flt(row[get_qty_field(frm)]);
+        if (row.item_code && row_qty > 0) {
+            state.quantities[row.item_code] = (state.quantities[row.item_code] || 0) + row_qty;
         }
     });
 
@@ -2171,6 +2242,7 @@ function show_item_dialog(frm, item_data, can_see_cost, warehouse) {
 function add_items_to_doc(frm, selected_items, warehouse) {
     const config = BULK_SELECTION_CONFIG[frm.doctype];
     const table_field = get_table_field(frm);
+    const qty_field = get_qty_field(frm);
 
     // Rows with no item_code are stripped after the adds, not before: the grid
     // puts a fresh blank row back while items are being added, so clearing them
@@ -2220,25 +2292,37 @@ function add_items_to_doc(frm, selected_items, warehouse) {
     const codes = selected_items
         .map(i => i.item_code)
         .filter(code => !(existing_items[code] && existing_items[code].length));
-    const fetch_ready = (fetch_fields.length && codes.length)
+    const item_defaults = config.item_defaults || {};
+    const default_sources = Object.values(item_defaults).flat();
+    const fetch_ready = ((fetch_fields.length || default_sources.length) && codes.length)
         ? frappe
             .xcall('frappe.desk.reportview.get_list', {
                 doctype: 'Item',
                 filters: { name: ['in', codes] },
-                fields: [...new Set(['name', ...fetch_fields.map(f => f.source)])],
+                fields: [...new Set(['name', ...fetch_fields.map(f => f.source), ...default_sources])],
                 limit: codes.length,
             })
             .then(rows => (rows || []).forEach(row => (item_fetch[row.name] = row)))
             .catch(() => {})
         : Promise.resolve();
 
+    let extra_seed = {};
+
     // Values placed on a new row BEFORE the item_code trigger fires.
     function seed_values(item) {
         let values = Object.assign({ item_code: item.item_code }, config.seed_values || {});
 
         if (!qty_after_trigger) {
-            values.qty = item.qty;
+            values[qty_field] = item.qty;
         }
+
+        // Item-derived defaults (uom, rate) for tables with no item_code handler of their own
+        const fetched_item = item_fetch[item.item_code] || {};
+        Object.keys(item_defaults).forEach(target => {
+            const source = item_defaults[target].find(s => fetched_item[s]);
+            if (source) values[target] = fetched_item[source];
+        });
+        Object.assign(values, extra_seed);
 
         if (frm.doctype === 'Stock Entry') {
             if (frm.doc.from_warehouse) values.s_warehouse = frm.doc.from_warehouse;
@@ -2280,7 +2364,15 @@ function add_items_to_doc(frm, selected_items, warehouse) {
         ).then(() => frappe.after_ajax()).then(() => {
             if (!qty_after_trigger) return;
             return frappe.model.set_value(child.doctype, child.name, 'qty', item.qty);
-        }).then(() => backfill_fetch_fields(child, item.item_code));
+        }).then(() => backfill_fetch_fields(child, item.item_code))
+          .then(() => trigger_row_calcs(child));
+    }
+
+    // Row handlers that derive amounts (BOQ: quantity -> amount) only run on edits, not on insert
+    function trigger_row_calcs(child) {
+        return Promise.all((config.after_row_triggers || []).map(
+            field => frm.script_manager.trigger(field, child.doctype, child.name)
+        ));
     }
 
     // Fill the fetch_from targets the item_code trigger left empty - and only
@@ -2303,14 +2395,16 @@ function add_items_to_doc(frm, selected_items, warehouse) {
         return frappe.model.set_value(
             existing_row.doctype,
             existing_row.name,
-            'qty',
+            qty_field,
             item.qty
         );
     }
 
     // Step 3: Process items sequentially. Each row's server round-trip has to
     // land before the next row is added, or the responses overwrite each other.
-    let chain = fetch_ready;
+    // Config hook (Estimate: which work section). A rejection means the user cancelled.
+    let chain = Promise.resolve(config.prepare ? config.prepare(frm) : {})
+        .then(seed => { extra_seed = seed || {}; return fetch_ready; });
 
     selected_items.forEach(item => {
         chain = chain.then(() => {
@@ -2343,6 +2437,7 @@ function add_items_to_doc(frm, selected_items, warehouse) {
             }, 5);
         }
     }).catch(err => {
+        if (err === 'cancelled') return;
         console.error('Error adding items:', err);
         frappe.msgprint({
             title: __('Error'),

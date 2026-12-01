@@ -763,7 +763,10 @@ def get_bulk_stock_item_details(items, warehouse: str = None, doctype: str = 'St
         'Job Type': 'enable_rental_items_bulk_selection',
         'Hire Order Contract': 'enable_materials_bulk_selection',
         'Hire Order': 'enable_hire_order_items_bulk_selection',
-        'Hire Delivery Order': 'enable_hire_delivery_items_bulk_selection'
+        'Hire Delivery Order': 'enable_hire_delivery_items_bulk_selection',
+        # thinkNXG Construction BOQ child tables (Estimate.components, BOQ.boq_items)
+        'Estimate': 'enable_estimate_components_bulk_selection',
+        'BOQ': 'enable_boq_items_bulk_selection'
     }
 
     feature_name = feature_map.get(doctype)
@@ -794,14 +797,15 @@ def get_bulk_stock_item_details(items, warehouse: str = None, doctype: str = 'St
     if warehouse and not frappe.db.exists('Warehouse', warehouse):
         frappe.throw(_("Warehouse {0} does not exist").format(warehouse))
 
+    # Construction BOQ tables take services / non-stock items too
+    item_filters = {'name': ['in', items], 'disabled': 0}
+    if doctype not in ('Estimate', 'BOQ'):
+        item_filters['is_stock_item'] = 1
+
     # Batch fetch all stock items
     item_docs = frappe.db.get_all(
         'Item',
-        filters={
-            'name': ['in', items],
-            'disabled': 0,
-            'is_stock_item': 1
-        },
+        filters=item_filters,
         fields=['name', 'item_name', 'description', 'stock_uom', 'image', 'valuation_rate']
     )
 

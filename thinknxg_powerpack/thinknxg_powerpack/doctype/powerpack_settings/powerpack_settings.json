@@ -48,6 +48,8 @@
   "enable_materials_bulk_selection",
   "enable_hire_order_items_bulk_selection",
   "enable_hire_delivery_items_bulk_selection",
+  "enable_estimate_components_bulk_selection",
+  "enable_boq_items_bulk_selection",
   "quick_pay_section",
   "enable_quick_pay",
   "enable_quick_pay_mpesa",
@@ -385,6 +387,20 @@
    "fieldname": "enable_hire_delivery_items_bulk_selection",
    "fieldtype": "Check",
    "label": "Enable Bulk Selection for Hire Delivery Order Items"
+  },
+  {
+   "default": "0",
+   "description": "Adds Bulk Selection to the Components table of Estimate (thinkNXG Construction BOQ).",
+   "fieldname": "enable_estimate_components_bulk_selection",
+   "fieldtype": "Check",
+   "label": "Enable Bulk Selection for Estimate Components"
+  },
+  {
+   "default": "0",
+   "description": "Adds Bulk Selection to the BOQ Items table of BOQ (thinkNXG Construction BOQ).",
+   "fieldname": "enable_boq_items_bulk_selection",
+   "fieldtype": "Check",
+   "label": "Enable Bulk Selection for BOQ Items"
   },
   {
    "fieldname": "quick_pay_section",
@@ -819,7 +835,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-26 16:10:00.000000",
+ "modified": "2026-12-01 09:40:00.000000",
  "modified_by": "Administrator",
  "module": "thinkNXG PowerPack",
  "name": "PowerPack Settings",
